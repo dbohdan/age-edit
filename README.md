@@ -36,7 +36,7 @@ age-edit is beta-quality software.
 
 ### Build
 
-- Go 1.24
+- Go 1.26
 - Optional: [Task](https://taskfile.dev/) (go-task) 3.28
 
 ### Runtime

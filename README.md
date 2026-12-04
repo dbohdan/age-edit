@@ -70,26 +70,27 @@ Arguments:
   encrypted                 encrypted file path (AGE_EDIT_ENCRYPTED_FILE)
 
 Options:
-  -a, --armor               write an armored age file (AGE_EDIT_ARMOR)
-  -s, --autosave duration   save automatically at regular intervals
+  -a, --armor[=true|false]        write an armored age file (AGE_EDIT_ARMOR)
+  -s, --autosave duration         save automatically at regular intervals
 (AGE_EDIT_AUTOSAVE, duration, 0 to disable, default 1m0s)
-      --decode string       filter command after decryption, like a decompressor
-(AGE_EDIT_DECODE)
-  -e, --editor string       editor command (AGE_EDIT_EDITOR, VISUAL, EDITOR,
-default "vi")
-      --encode string       filter command before encryption, like a compressor
-(AGE_EDIT_ENCODE)
-  -f, --force               force re-encryption even if the file hasn't changed
-(AGE_EDIT_FORCE)
-  -L, --no-lock             do not lock encrypted file (negated AGE_EDIT_LOCK)
-  -M, --no-memlock          disable mlockall(2) that prevents swapping (negated
-AGE_EDIT_MEMLOCK)
-  -r, --read-only           make the temporary file read-only and discard all
-changes (AGE_EDIT_READ_ONLY)
-  -t, --temp-dir string     base temporary directory (AGE_EDIT_TEMP_DIR, default
-"/dev/shm/")
-  -V, --version             report the program version and exit
-  -w, --warn string         warn if the editor exits sooner than expected
+      --decode string             filter command after decryption, like a
+decompressor (AGE_EDIT_DECODE)
+  -e, --editor string             editor command (AGE_EDIT_EDITOR, VISUAL,
+EDITOR, default "vi")
+      --encode string             filter command before encryption, like a
+compressor (AGE_EDIT_ENCODE)
+  -f, --force[=true|false]        force re-encryption even if the file hasn't
+changed (AGE_EDIT_FORCE)
+  -L, --no-lock[=true|false]      do not lock encrypted file (negated
+AGE_EDIT_LOCK)
+  -M, --no-memlock[=true|false]   disable mlockall(2) that prevents swapping
+(negated AGE_EDIT_MEMLOCK)
+  -r, --read-only[=true|false]    make the temporary file read-only and discard
+all changes (AGE_EDIT_READ_ONLY)
+  -t, --temp-dir string           base temporary directory (AGE_EDIT_TEMP_DIR,
+default "/dev/shm/")
+  -V, --version[=true|false]      report the program version and exit
+  -w, --warn string               warn if the editor exits sooner than expected
 (AGE_EDIT_WARN, duration or seconds, 0 to disable)
 
 An identities file and an encrypted file, given in the arguments or the
@@ -101,6 +102,12 @@ true, false, yes, no.
 
 The editor string is split into arguments according to the rules of POSIX shell using [anmitsu/go-shlex](https://github.com/anmitsu/go-shlex).
 For example, `age-edit --editor 'foo --bar "baz 5"'` runs `foo --bar 'baz 5' /path/to/temp-file` to edit the temporary file.
+
+## Post-quantum keys
+
+The identities file can contain classic X25519 age keys (`AGE-SECRET-KEY-1…`) or post-quantum hybrid mlkem768x25519 keys (`AGE-SECRET-KEY-PQ-1…`).
+When you save, age-edit re-encrypts to the recipients derived from the keys in the file.
+Post-quantum and classic keys can't be mixed in one identities file: age refuses to encrypt to recipients with incompatible security labels.
 
 ## File locking
 

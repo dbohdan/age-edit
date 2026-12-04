@@ -16,9 +16,9 @@ import (
 	"sync"
 	"time"
 
+	"dbohdan.com/age-edit/internal/shlex"
 	"filippo.io/age"
 	"filippo.io/age/armor"
-	"dbohdan.com/age-edit/internal/shlex"
 	"github.com/carlmjohnson/crockford"
 	"github.com/gofrs/flock"
 	"github.com/spf13/pflag"
@@ -261,36 +261,59 @@ func checkAccess(path string, readOnly bool) (bool, error) {
 // loadIdentities parses an identities file.
 // It returns both the private identities and their corresponding public recipients.
 // Comments and blank lines are ignored.
+// Both classic X25519 keys and post-quantum hybrid keys are supported.
+// Post-quantum and classic keys can't be mixed: age refuses to encrypt to
+// recipients with incompatible security labels.
 func loadIdentities(path string) ([]age.Identity, []age.Recipient, error) {
 	identityData, err := os.ReadFile(path)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to read identities file: %w", err)
 	}
 
-	identityCount := 0
+	// Normalize the way the age CLI does, keeping blank lines and comments out
+	// of the parser. age.ParseIdentities understands both key types.
 	lines := strings.Split(string(identityData), "\n")
-	identities := make([]age.Identity, 0, len(lines))
-	recipients := make([]age.Recipient, 0, len(lines))
 
-	for _, line := range strings.Split(string(identityData), "\n") {
-		line := strings.TrimSpace(line)
+	normalized := make([]string, 0, len(lines))
+	for _, line := range lines {
+		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
 
-		identityCount++
-
-		identity, err := age.ParseX25519Identity(line)
-		if err != nil {
-			return nil, nil, fmt.Errorf("failed to parse private key number %d: %w", identityCount, err)
-		}
-
-		identities = append(identities, identity)
-		recipients = append(recipients, identity.Recipient())
+		normalized = append(normalized, line)
 	}
 
-	if len(identities) == 0 {
-		return identities, recipients, errors.New("no identities found in file")
+	identities, err := age.ParseIdentities(strings.NewReader(strings.Join(normalized, "\n")))
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to parse identities: %w", err)
+	}
+
+	recipients := make([]age.Recipient, 0, len(identities))
+	hasPostQuantum := false
+	hasClassic := false
+
+	for i, identity := range identities {
+		var recipient age.Recipient
+
+		switch identity := identity.(type) {
+		case *age.X25519Identity:
+			recipient = identity.Recipient()
+			hasClassic = true
+
+		case *age.HybridIdentity:
+			recipient = identity.Recipient()
+			hasPostQuantum = true
+
+		default:
+			return nil, nil, fmt.Errorf("unsupported identity type at position %d", i+1)
+		}
+
+		recipients = append(recipients, recipient)
+	}
+
+	if hasPostQuantum && hasClassic {
+		return nil, nil, errors.New("can't mix post-quantum and classic identities in one file")
 	}
 
 	return identities, recipients, nil

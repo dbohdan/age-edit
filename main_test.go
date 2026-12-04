@@ -97,6 +97,69 @@ func TestEncryptAndDecryptToFile(t *testing.T) {
 	}
 }
 
+func TestLoadIdentitiesPostQuantumRoundTrip(t *testing.T) {
+	t.Parallel()
+
+	pqIdentity, err := age.GenerateHybridIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	idFile, err := os.CreateTemp("", "identities")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove(idFile.Name())
+	_, _ = idFile.WriteString("# " + pqIdentity.Recipient().String() + "\n" + pqIdentity.String() + "\n")
+	idFile.Close()
+
+	identities, recipients, err := loadIdentities(idFile.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	testData := "post-quantum secrets\n"
+
+	inputFile, err := os.CreateTemp("", "input")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove(inputFile.Name())
+	_, _ = inputFile.WriteString(testData)
+	inputFile.Close()
+
+	encFile, err := os.CreateTemp("", "encrypted")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove(encFile.Name())
+	encFile.Close()
+
+	if err := encryptToFile(inputFile.Name(), encFile.Name(), false, "", []string{}, recipients...); err != nil {
+		t.Fatalf("encryptToFile() with post-quantum recipient failed: %v", err)
+	}
+
+	decFile, err := os.CreateTemp("", "decrypted")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove(decFile.Name())
+	decFile.Close()
+
+	if err := decryptToFile(encFile.Name(), decFile.Name(), "", []string{}, identities...); err != nil {
+		t.Fatalf("decryptToFile() with post-quantum identity failed: %v", err)
+	}
+
+	got, err := os.ReadFile(decFile.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if string(got) != testData {
+		t.Errorf("decrypted content mismatch: got %q, expected %q", got, testData)
+	}
+}
+
 func TestEncryptAndDecryptToFileWithGzip(t *testing.T) {
 	t.Parallel()
 
@@ -189,55 +252,107 @@ func TestLoadIdentities(t *testing.T) {
 	corruptedKey := "AGE-SECRET-KEY-1XXXXXXXXXX1234567890abcdefghijklmnopqrstuvwxyz"
 	validKey := "AGE-SECRET-KEY-150E3TFLT765WC7X9E2Y6KAN2XA7NE4DN0XVCR4ATTFQK6GSXCGVS3KS7MS"
 
+	pqIdentity, err := age.GenerateHybridIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	validPQKey := pqIdentity.String()
+
+	classicIdentity, err := age.GenerateX25519Identity()
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	tests := []struct {
+		name     string
 		content  string
 		expected int
 		hasError bool
 	}{
 		// A single valid key.
-		{validKey + "\n", 1, false},
+		{"single", validKey + "\n", 1, false},
 		// A single valid key without a line feed.
-		{validKey, 1, false},
+		{"no trailing newline", validKey, 1, false},
 		// Multiple valid keys.
-		{validKey + "\n" + validKey + "\n", 2, false},
+		{"multiple", validKey + "\n" + validKey + "\n", 2, false},
 		// An obviously invalid key.
-		{"invalid-key\n", 0, true},
+		{"invalid", "invalid-key\n", 0, true},
 		// A corrupted key.
-		{corruptedKey + "\n", 0, true},
+		{"corrupted", corruptedKey + "\n", 0, true},
 		// Ignore comments and blank lines.
-		{"# Comment\n \n\n" + validKey + "\n", 1, false},
+		{"comments and blanks", "# Comment\n \n\n" + validKey + "\n", 1, false},
 		// An indented comment.
-		{"    # Comment\n" + validKey, 1, false},
+		{"indented comment", "    # Comment\n" + validKey, 1, false},
 		// An empty file.
-		{"", 0, true},
+		{"empty", "", 0, true},
+		// A single post-quantum key.
+		{"post-quantum", validPQKey + "\n", 1, false},
+		// Multiple post-quantum keys.
+		{"multiple post-quantum", validPQKey + "\n" + validPQKey + "\n", 2, false},
+		// Mixing classic and post-quantum keys is unsupported.
+		{"mixed", classicIdentity.String() + "\n" + validPQKey + "\n", 0, true},
 	}
 
 	for _, tt := range tests {
-		tempFile, err := os.CreateTemp("", "identities")
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer os.Remove(tempFile.Name())
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 
-		_, err = tempFile.WriteString(tt.content)
-		if err != nil {
-			t.Fatal(err)
-		}
-		tempFile.Close()
+			tempFile, err := os.CreateTemp("", "identities")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer os.Remove(tempFile.Name())
 
-		ids, recs, err := loadIdentities(tempFile.Name())
+			_, err = tempFile.WriteString(tt.content)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tempFile.Close()
 
-		if tt.hasError && err == nil {
-			t.Errorf("loadIdentities(%q) expected error, got none", tt.content)
-		}
+			ids, recs, err := loadIdentities(tempFile.Name())
 
-		if !tt.hasError && len(ids) != tt.expected {
-			t.Errorf("loadIdentities(%q) returned %d identities, expected %d", tt.content, len(ids), tt.expected)
-		}
+			if tt.hasError && err == nil {
+				t.Errorf("loadIdentities(%q) expected error, got none", tt.content)
+			}
 
-		if len(ids) != len(recs) {
-			t.Errorf("loadIdentities(%q) returned mismatched identities and recipients", tt.content)
-		}
+			if !tt.hasError && len(ids) != tt.expected {
+				t.Errorf("loadIdentities(%q) returned %d identities, expected %d", tt.content, len(ids), tt.expected)
+			}
+
+			if len(ids) != len(recs) {
+				t.Errorf("loadIdentities(%q) returned mismatched identities and recipients", tt.content)
+			}
+		})
+	}
+}
+
+func TestLoadIdentitiesPostQuantumRecipients(t *testing.T) {
+	t.Parallel()
+
+	pqIdentity, err := age.GenerateHybridIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tempFile, err := os.CreateTemp("", "identities")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove(tempFile.Name())
+	_, _ = tempFile.WriteString(pqIdentity.String() + "\n")
+	tempFile.Close()
+
+	_, recs, err := loadIdentities(tempFile.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(recs) != 1 {
+		t.Fatalf("expected 1 recipient, got %d", len(recs))
+	}
+
+	if _, ok := recs[0].(*age.HybridRecipient); !ok {
+		t.Errorf("expected a *age.HybridRecipient, got %T", recs[0])
 	}
 }
 
